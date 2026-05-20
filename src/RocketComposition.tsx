@@ -13,14 +13,64 @@ import { z } from "zod";
 
 const easeInOut = Easing.bezier(0.4, 0, 0.2, 1);
 
-// Loop: 4 fin designs × 2s each (1.4s stopped + 0.6s slide) = 8s.
-const FIN_COUNT = 4;
-const SECONDS_PER_STOP = 2.0;
-const LOOP_FRAMES = Math.round(60 * SECONDS_PER_STOP * FIN_COUNT);
+// =============================================================================
+// Part timeline — a single linear sequence the selector traverses like a
+// playhead. The rocket's three categories (fins, fairings, engines) all share
+// the same selector strip; landing on an item swaps the rocket's matching part.
+// =============================================================================
+
+type PartCategory = "fin" | "fairing" | "engine";
+
+interface PartOption {
+  category: PartCategory;
+  designIdx: number;
+}
+
+const PART_TIMELINE: PartOption[] = [
+  { category: "fin", designIdx: 0 },
+  { category: "fin", designIdx: 1 },
+  { category: "fin", designIdx: 2 },
+  { category: "fin", designIdx: 3 },
+  { category: "fairing", designIdx: 0 },
+  { category: "fairing", designIdx: 1 },
+  { category: "fairing", designIdx: 2 },
+  { category: "engine", designIdx: 0 },
+  { category: "engine", designIdx: 1 },
+  { category: "engine", designIdx: 2 },
+];
+
+const TIMELINE_LENGTH = PART_TIMELINE.length;
+const SECONDS_PER_STOP = 1.6;
+const LOOP_FRAMES = Math.round(60 * SECONDS_PER_STOP * TIMELINE_LENGTH);
 const SLIDE_START = 0.7; // fraction of each cycle at which the slide begins
 
+// Walk the timeline backward (cyclically) from `idx` and pick, for each
+// category, the most recent occurrence. That's the rocket's steady-state
+// configuration once the selector has landed on `idx`.
+function steadyStateAt(idx: number): Record<PartCategory, number> {
+  const state: Record<PartCategory, number> = { fin: 0, fairing: 0, engine: 0 };
+  const seen: Record<PartCategory, boolean> = {
+    fin: false,
+    fairing: false,
+    engine: false,
+  };
+  for (let offset = 0; offset < TIMELINE_LENGTH; offset++) {
+    const i =
+      (((idx - offset) % TIMELINE_LENGTH) + TIMELINE_LENGTH) % TIMELINE_LENGTH;
+    const item = PART_TIMELINE[i];
+    if (!seen[item.category]) {
+      state[item.category] = item.designIdx;
+      seen[item.category] = true;
+    }
+    if (seen.fin && seen.fairing && seen.engine) break;
+  }
+  return state;
+}
+
 // =============================================================================
-// Wireframe primitive — same look as the rest of the project.
+// Wireframe primitive + reusable polygon-offset solid-black fill material
+// settings. Black fills sit just behind the wireframe (polygonOffset), so they
+// occlude the back of the rocket without z-fighting the lines on top.
 // =============================================================================
 
 const Wireframe: React.FC<{
@@ -39,14 +89,28 @@ const Wireframe: React.FC<{
   );
 };
 
+const BlackFillMaterial: React.FC<{
+  doubleSide?: boolean;
+  opacity?: number;
+}> = ({ doubleSide, opacity = 1 }) => (
+  <meshBasicMaterial
+    color="#000000"
+    side={doubleSide ? THREE.DoubleSide : THREE.FrontSide}
+    transparent={opacity < 1}
+    opacity={opacity}
+    polygonOffset
+    polygonOffsetFactor={1}
+    polygonOffsetUnits={1}
+  />
+);
+
 // =============================================================================
-// Star field — small "+"-shaped white sparks scrolling in -X to simulate the
-// rocket flying forward through space.
+// Star field — same as before; small "+"-shaped sparks scrolling -X.
 // =============================================================================
 
 const STAR_COUNT = 220;
 const STAR_REGION = { x: 60, y: 28, z: 30 };
-const STAR_SPEED = 0.06; // world units per frame
+const STAR_SPEED = 0.06;
 
 interface Star {
   x: number;
@@ -56,8 +120,6 @@ interface Star {
 }
 
 function seededStars(): Star[] {
-  // Deterministic pseudo-random distribution so the field is stable across
-  // renders (BufferGeometry is rebuilt each frame; positions must be steady).
   let seed = 1234567;
   const rand = () => {
     seed = (seed * 9301 + 49297) % 233280;
@@ -81,12 +143,10 @@ const Stars: React.FC<{ frame: number }> = ({ frame }) => {
     const pts: THREE.Vector3[] = [];
     const offset = -frame * STAR_SPEED;
     for (const s of stars) {
-      // Wrap into [-STAR_REGION.x/2, STAR_REGION.x/2)
       let x = s.x + offset;
       const w = STAR_REGION.x;
       x = ((((x + w / 2) % w) + w) % w) - w / 2;
       const r = s.size;
-      // "+" shape (two short line segments)
       pts.push(
         new THREE.Vector3(x - r, s.y, s.z),
         new THREE.Vector3(x + r, s.y, s.z),
@@ -102,19 +162,24 @@ const Stars: React.FC<{ frame: number }> = ({ frame }) => {
 };
 
 // =============================================================================
-// Rocket body — horizontal cylinder (long axis = X), nose at +X, tail at -X.
+// Rocket geometry constants.
 // =============================================================================
 
 const ROCKET_R = 0.42;
 const ROCKET_BODY_L = 2.6;
-const ROCKET_NOSE_L = 1.1;
 const ROCKET_TAIL_X = -ROCKET_BODY_L / 2;
 const ROCKET_BODY_END_X = ROCKET_BODY_L / 2;
-const ROCKET_NOSE_X = ROCKET_BODY_END_X + ROCKET_NOSE_L;
+const BODY_SEGS = 24;
+
+// =============================================================================
+// Rocket body (just the cylindrical mid-section). Solid black cylinder mesh
+// + white wireframe details. The nose cone moves to Fairing; the engine
+// nozzle moves to Engine.
+// =============================================================================
 
 function rocketBodyLines(): THREE.Vector3[] {
   const R = ROCKET_R;
-  const segs = 24;
+  const segs = BODY_SEGS;
   const pts: THREE.Vector3[] = [];
   const ring = (x: number, rad: number) => {
     for (let i = 0; i < segs; i++) {
@@ -128,7 +193,6 @@ function rocketBodyLines(): THREE.Vector3[] {
   };
   ring(ROCKET_TAIL_X, R);
   ring(ROCKET_BODY_END_X, R);
-  // Longitudinal guides
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     pts.push(
@@ -136,24 +200,14 @@ function rocketBodyLines(): THREE.Vector3[] {
       new THREE.Vector3(ROCKET_BODY_END_X, Math.cos(a) * R, Math.sin(a) * R),
     );
   }
-  // Nose cone ribs
-  for (let i = 0; i < segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    pts.push(
-      new THREE.Vector3(ROCKET_BODY_END_X, Math.cos(a) * R, Math.sin(a) * R),
-      new THREE.Vector3(ROCKET_NOSE_X, 0, 0),
-    );
-  }
-  // Banding rings near each end of the body
   for (const xb of [ROCKET_TAIL_X + 0.5, ROCKET_BODY_END_X - 0.5]) {
     ring(xb, R * 1.01);
   }
-  // Porthole on the upper side of the body
   const winR = 0.13;
   const winX = ROCKET_BODY_END_X - 0.85;
-  for (let i = 0; i < segs; i++) {
-    const a1 = (i / segs) * Math.PI * 2;
-    const a2 = ((i + 1) / segs) * Math.PI * 2;
+  for (let i = 0; i < BODY_SEGS; i++) {
+    const a1 = (i / BODY_SEGS) * Math.PI * 2;
+    const a2 = ((i + 1) / BODY_SEGS) * Math.PI * 2;
     pts.push(
       new THREE.Vector3(
         winX + Math.cos(a1) * winR,
@@ -170,12 +224,413 @@ function rocketBodyLines(): THREE.Vector3[] {
   return pts;
 }
 
+const RocketBody: React.FC = () => {
+  const pts = useMemo(() => rocketBodyLines(), []);
+  return (
+    <group>
+      {/* Solid black cylinder. CylinderGeometry has Y as long axis by default;
+          rotating +π/2 around Z aligns its long axis with world X. */}
+      <mesh rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry
+          args={[ROCKET_R, ROCKET_R, ROCKET_BODY_L, BODY_SEGS]}
+        />
+        <BlackFillMaterial />
+      </mesh>
+      <Wireframe points={pts} />
+    </group>
+  );
+};
+
 // =============================================================================
-// Exhaust plume — same per-slice phase-offset trick as the prism in
-// Composition.tsx, but the slices are circle rings travelling in -X from the
-// rocket tail. The slices' bounds (start/end position and radius) are fixed
-// uniforms; geometry just stores per-vertex (phase, angle). A new ring
-// continuously emerges at the engine as a previous one dissipates downstream.
+// Fairing (nose cone) — 3 designs, swappable.
+//   0: classic pointed cone
+//   1: blunt rounded dome
+//   2: slim long cone with antenna tip
+// =============================================================================
+
+interface FairingSpec {
+  // Profile along the rocket axis: list of (length-from-body, radius) samples.
+  // Generated into a LatheGeometry (revolved around X) for the solid + a
+  // wireframe with rings and meridian guides.
+  profile: [number, number][];
+  meridians: number;
+  rings: number; // intermediate latitude rings (in addition to base & tip)
+  antenna?: boolean;
+}
+
+const FAIRING_DESIGNS: FairingSpec[] = [
+  // 0: pointed cone (1.0 long)
+  {
+    profile: [
+      [0, ROCKET_R],
+      [0.85, ROCKET_R * 0.15],
+      [1.0, 0],
+    ],
+    meridians: 8,
+    rings: 1,
+  },
+  // 1: blunt dome (0.65 long, hemisphere-like)
+  {
+    profile: (() => {
+      const len = 0.65;
+      const samples = 12;
+      const pts: [number, number][] = [];
+      for (let i = 0; i <= samples; i++) {
+        const t = i / samples;
+        // Quarter-circle: x goes 0 → len, r goes R → 0 with rounded profile.
+        pts.push([t * len, ROCKET_R * Math.cos((t * Math.PI) / 2)]);
+      }
+      return pts;
+    })(),
+    meridians: 8,
+    rings: 3,
+  },
+  // 2: slim long cone with antenna (1.7 long)
+  {
+    profile: [
+      [0, ROCKET_R],
+      [0.4, ROCKET_R * 0.7],
+      [1.3, ROCKET_R * 0.15],
+      [1.7, 0],
+    ],
+    meridians: 8,
+    rings: 2,
+    antenna: true,
+  },
+];
+
+function fairingMeshGeometry(spec: FairingSpec): THREE.LatheGeometry {
+  // LatheGeometry needs Vec2 points (x=radius, y=height-along-axis). After
+  // revolution it produces a surface rotated around the Y axis.
+  const pts = spec.profile.map(([len, r]) => new THREE.Vector2(r, len));
+  return new THREE.LatheGeometry(pts, BODY_SEGS);
+}
+
+function fairingWireframeLines(spec: FairingSpec): THREE.Vector3[] {
+  // Profile sampled finely so the wireframe ribs follow the actual surface.
+  const fine: [number, number][] = [];
+  const SUBSAMPLES = 24;
+  for (let i = 0; i < spec.profile.length - 1; i++) {
+    const [u0, r0] = spec.profile[i];
+    const [u1, r1] = spec.profile[i + 1];
+    for (let s = 0; s < SUBSAMPLES; s++) {
+      const t = s / SUBSAMPLES;
+      fine.push([u0 + (u1 - u0) * t, r0 + (r1 - r0) * t]);
+    }
+  }
+  fine.push(spec.profile[spec.profile.length - 1]);
+
+  const pts: THREE.Vector3[] = [];
+  const M = spec.meridians;
+  // Meridian curves: at M angles, follow the profile from base to tip.
+  for (let m = 0; m < M; m++) {
+    const theta = (m / M) * Math.PI * 2;
+    const c = Math.cos(theta);
+    const s = Math.sin(theta);
+    for (let i = 0; i < fine.length - 1; i++) {
+      const [u1, r1] = fine[i];
+      const [u2, r2] = fine[i + 1];
+      pts.push(
+        new THREE.Vector3(ROCKET_BODY_END_X + u1, c * r1, s * r1),
+        new THREE.Vector3(ROCKET_BODY_END_X + u2, c * r2, s * r2),
+      );
+    }
+  }
+  // Latitude rings: base (always), tip (if r==0 already a point — skip), plus
+  // `rings` intermediate rings spaced along the profile.
+  const ringRatios = [0];
+  for (let i = 1; i <= spec.rings; i++) {
+    ringRatios.push(i / (spec.rings + 1));
+  }
+  for (const ratio of ringRatios) {
+    const idx = Math.floor(ratio * (fine.length - 1));
+    const [u, r] = fine[idx];
+    if (r < 0.01) continue;
+    for (let j = 0; j < BODY_SEGS; j++) {
+      const a1 = (j / BODY_SEGS) * Math.PI * 2;
+      const a2 = ((j + 1) / BODY_SEGS) * Math.PI * 2;
+      pts.push(
+        new THREE.Vector3(ROCKET_BODY_END_X + u, Math.cos(a1) * r, Math.sin(a1) * r),
+        new THREE.Vector3(ROCKET_BODY_END_X + u, Math.cos(a2) * r, Math.sin(a2) * r),
+      );
+    }
+  }
+  // Optional antenna: a thin spike from the tip.
+  if (spec.antenna) {
+    const tipX = ROCKET_BODY_END_X + spec.profile[spec.profile.length - 1][0];
+    pts.push(
+      new THREE.Vector3(tipX, 0, 0),
+      new THREE.Vector3(tipX + 0.35, 0, 0),
+    );
+  }
+  return pts;
+}
+
+const Fairing: React.FC<{ designIdx: number; opacity: number }> = ({
+  designIdx,
+  opacity,
+}) => {
+  const spec = FAIRING_DESIGNS[designIdx];
+  const lines = useMemo(() => fairingWireframeLines(spec), [spec]);
+  const geom = useMemo(() => fairingMeshGeometry(spec), [spec]);
+  if (opacity <= 0.001) return null;
+  return (
+    <group>
+      {/* LatheGeometry rotates around Y axis; we want around X. Apply rotation
+          so the lathe's Y maps to world X (rotate +π/2 around Z). */}
+      <mesh
+        rotation={[0, 0, -Math.PI / 2]}
+        position={[ROCKET_BODY_END_X, 0, 0]}
+        geometry={geom}
+      >
+        <BlackFillMaterial opacity={opacity} />
+      </mesh>
+      <Wireframe points={lines} opacity={opacity} />
+    </group>
+  );
+};
+
+// =============================================================================
+// Engine — 3 designs, swappable. Sits at the rocket tail (-X side).
+//   0: single big bell nozzle
+//   1: cluster of 3 small nozzles
+//   2: blocky/square engine module
+// =============================================================================
+
+interface SingleBellSpec {
+  kind: "single";
+  topR: number;
+  botR: number;
+  length: number;
+}
+interface ClusterSpec {
+  kind: "cluster";
+  count: number;
+  bellTopR: number;
+  bellBotR: number;
+  length: number;
+  ringR: number; // distance from rocket axis to each small bell's center
+}
+interface BlockSpec {
+  kind: "block";
+  width: number;
+  height: number;
+  length: number;
+}
+type EngineSpec = SingleBellSpec | ClusterSpec | BlockSpec;
+
+const ENGINE_DESIGNS: EngineSpec[] = [
+  // 0: big bell
+  {
+    kind: "single",
+    topR: ROCKET_R * 0.6,
+    botR: ROCKET_R * 0.95,
+    length: 0.55,
+  },
+  // 1: cluster
+  {
+    kind: "cluster",
+    count: 3,
+    bellTopR: ROCKET_R * 0.24,
+    bellBotR: ROCKET_R * 0.34,
+    length: 0.4,
+    ringR: ROCKET_R * 0.55,
+  },
+  // 2: square block
+  {
+    kind: "block",
+    width: ROCKET_R * 1.6,
+    height: ROCKET_R * 1.6,
+    length: 0.45,
+  },
+];
+
+function bellLines(
+  startX: number,
+  endX: number,
+  topR: number,
+  botR: number,
+  segs = BODY_SEGS,
+  meridians = 6,
+): THREE.Vector3[] {
+  const pts: THREE.Vector3[] = [];
+  // Top ring (attaches to rocket)
+  for (let i = 0; i < segs; i++) {
+    const a1 = (i / segs) * Math.PI * 2;
+    const a2 = ((i + 1) / segs) * Math.PI * 2;
+    pts.push(
+      new THREE.Vector3(startX, Math.cos(a1) * topR, Math.sin(a1) * topR),
+      new THREE.Vector3(startX, Math.cos(a2) * topR, Math.sin(a2) * topR),
+    );
+  }
+  // Bottom ring (exhaust opening)
+  for (let i = 0; i < segs; i++) {
+    const a1 = (i / segs) * Math.PI * 2;
+    const a2 = ((i + 1) / segs) * Math.PI * 2;
+    pts.push(
+      new THREE.Vector3(endX, Math.cos(a1) * botR, Math.sin(a1) * botR),
+      new THREE.Vector3(endX, Math.cos(a2) * botR, Math.sin(a2) * botR),
+    );
+  }
+  // Meridian guides
+  for (let i = 0; i < meridians; i++) {
+    const a = (i / meridians) * Math.PI * 2;
+    pts.push(
+      new THREE.Vector3(startX, Math.cos(a) * topR, Math.sin(a) * topR),
+      new THREE.Vector3(endX, Math.cos(a) * botR, Math.sin(a) * botR),
+    );
+  }
+  return pts;
+}
+
+function engineLines(spec: EngineSpec): THREE.Vector3[] {
+  if (spec.kind === "single") {
+    return bellLines(
+      ROCKET_TAIL_X,
+      ROCKET_TAIL_X - spec.length,
+      spec.topR,
+      spec.botR,
+    );
+  }
+  if (spec.kind === "cluster") {
+    const pts: THREE.Vector3[] = [];
+    for (let n = 0; n < spec.count; n++) {
+      const theta = (n / spec.count) * Math.PI * 2 - Math.PI / 2;
+      const cy = Math.cos(theta) * spec.ringR;
+      const cz = Math.sin(theta) * spec.ringR;
+      // Bell offset to (cy, cz) — compute lines around that center.
+      const segs = 16;
+      const meridians = 5;
+      for (let i = 0; i < segs; i++) {
+        const a1 = (i / segs) * Math.PI * 2;
+        const a2 = ((i + 1) / segs) * Math.PI * 2;
+        pts.push(
+          new THREE.Vector3(
+            ROCKET_TAIL_X,
+            cy + Math.cos(a1) * spec.bellTopR,
+            cz + Math.sin(a1) * spec.bellTopR,
+          ),
+          new THREE.Vector3(
+            ROCKET_TAIL_X,
+            cy + Math.cos(a2) * spec.bellTopR,
+            cz + Math.sin(a2) * spec.bellTopR,
+          ),
+        );
+        pts.push(
+          new THREE.Vector3(
+            ROCKET_TAIL_X - spec.length,
+            cy + Math.cos(a1) * spec.bellBotR,
+            cz + Math.sin(a1) * spec.bellBotR,
+          ),
+          new THREE.Vector3(
+            ROCKET_TAIL_X - spec.length,
+            cy + Math.cos(a2) * spec.bellBotR,
+            cz + Math.sin(a2) * spec.bellBotR,
+          ),
+        );
+      }
+      for (let i = 0; i < meridians; i++) {
+        const a = (i / meridians) * Math.PI * 2;
+        pts.push(
+          new THREE.Vector3(
+            ROCKET_TAIL_X,
+            cy + Math.cos(a) * spec.bellTopR,
+            cz + Math.sin(a) * spec.bellTopR,
+          ),
+          new THREE.Vector3(
+            ROCKET_TAIL_X - spec.length,
+            cy + Math.cos(a) * spec.bellBotR,
+            cz + Math.sin(a) * spec.bellBotR,
+          ),
+        );
+      }
+    }
+    return pts;
+  }
+  // block: rectangular prism wireframe at tail.
+  const w = spec.width / 2;
+  const h = spec.height / 2;
+  const x0 = ROCKET_TAIL_X;
+  const x1 = ROCKET_TAIL_X - spec.length;
+  const corners: [number, number][] = [
+    [-w, -h],
+    [w, -h],
+    [w, h],
+    [-w, h],
+  ];
+  const pts: THREE.Vector3[] = [];
+  // Front face (attached to body)
+  for (let i = 0; i < 4; i++) {
+    const [y1, z1] = corners[i];
+    const [y2, z2] = corners[(i + 1) % 4];
+    pts.push(new THREE.Vector3(x0, y1, z1), new THREE.Vector3(x0, y2, z2));
+  }
+  // Back face
+  for (let i = 0; i < 4; i++) {
+    const [y1, z1] = corners[i];
+    const [y2, z2] = corners[(i + 1) % 4];
+    pts.push(new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x1, y2, z2));
+  }
+  // Connecting edges
+  for (const [y, z] of corners) {
+    pts.push(new THREE.Vector3(x0, y, z), new THREE.Vector3(x1, y, z));
+  }
+  return pts;
+}
+
+const Engine: React.FC<{ designIdx: number; opacity: number }> = ({
+  designIdx,
+  opacity,
+}) => {
+  const spec = ENGINE_DESIGNS[designIdx];
+  const lines = useMemo(() => engineLines(spec), [spec]);
+  if (opacity <= 0.001) return null;
+  return (
+    <group>
+      {/* Solid black fill via geometry primitives appropriate to each kind. */}
+      {spec.kind === "single" ? (
+        <mesh
+          rotation={[0, 0, Math.PI / 2]}
+          position={[ROCKET_TAIL_X - spec.length / 2, 0, 0]}
+        >
+          <cylinderGeometry
+            args={[spec.botR, spec.topR, spec.length, BODY_SEGS]}
+          />
+          <BlackFillMaterial opacity={opacity} />
+        </mesh>
+      ) : null}
+      {spec.kind === "cluster"
+        ? Array.from({ length: spec.count }).map((_, n) => {
+            const theta = (n / spec.count) * Math.PI * 2 - Math.PI / 2;
+            const cy = Math.cos(theta) * spec.ringR;
+            const cz = Math.sin(theta) * spec.ringR;
+            return (
+              <mesh
+                key={n}
+                rotation={[0, 0, Math.PI / 2]}
+                position={[ROCKET_TAIL_X - spec.length / 2, cy, cz]}
+              >
+                <cylinderGeometry
+                  args={[spec.bellBotR, spec.bellTopR, spec.length, 16]}
+                />
+                <BlackFillMaterial opacity={opacity} />
+              </mesh>
+            );
+          })
+        : null}
+      {spec.kind === "block" ? (
+        <mesh position={[ROCKET_TAIL_X - spec.length / 2, 0, 0]}>
+          <boxGeometry args={[spec.length, spec.height, spec.width]} />
+          <BlackFillMaterial opacity={opacity} />
+        </mesh>
+      ) : null}
+      <Wireframe points={lines} opacity={opacity} />
+    </group>
+  );
+};
+
+// =============================================================================
+// Exhaust plume — prism-style continuous slices, unchanged from before.
 // =============================================================================
 
 const PLUME_VERTEX_SHADER = `
@@ -202,10 +657,8 @@ const PLUME_FRAGMENT_SHADER = `
 varying float vT;
 uniform float uOpacityMul;
 void main() {
-  // Soft spawn/despawn so slices don't pop in/out at the bounds.
   float fadeIn = smoothstep(0.0, 0.08, vT);
   float fadeOut = 1.0 - smoothstep(0.8, 1.0, vT);
-  // Brightness ramp — bright near the engine, fading downstream.
   float bright = (1.0 - vT) * (1.0 - vT);
   float a = bright * fadeIn * fadeOut * uOpacityMul;
   gl_FragColor = vec4(1.0, 1.0, 1.0, a);
@@ -283,39 +736,38 @@ const PlumeLayer: React.FC<PlumeLayerProps> = ({
   );
 };
 
-const Exhaust: React.FC<{ frame: number }> = ({ frame }) => (
+const Exhaust: React.FC<{ frame: number; plumeStartX: number }> = ({
+  frame,
+  plumeStartX,
+}) => (
   <>
-    {/* Inner hot core — narrower, brighter, shorter. */}
     <PlumeLayer
       frame={frame}
       sliceCount={18}
       segs={20}
-      startX={ROCKET_TAIL_X - 0.02}
-      endX={ROCKET_TAIL_X - 4.5}
+      startX={plumeStartX - 0.02}
+      endX={plumeStartX - 4.5}
       startR={ROCKET_R * 0.55}
       endR={ROCKET_R * 0.35}
-      speed={1 / 36}
+      speed={1 / 216}
       opacity={1.6}
     />
-    {/* Outer plume — wider, softer, extends further back. */}
     <PlumeLayer
       frame={frame}
       sliceCount={28}
       segs={24}
-      startX={ROCKET_TAIL_X - 0.02}
-      endX={ROCKET_TAIL_X - 7.5}
+      startX={plumeStartX - 0.02}
+      endX={plumeStartX - 7.5}
       startR={ROCKET_R * 0.95}
       endR={ROCKET_R * 1.7}
-      speed={1 / 70}
+      speed={1 / 420}
       opacity={0.55}
     />
   </>
 );
 
 // =============================================================================
-// Fin designs — each defined by a closed (u, v) outline. u runs along the
-// rocket body axis (positive forward); v is radial distance from the body
-// surface (v=0 attaches to the body, v>0 extends outward).
+// Fins — 4 designs, 3 fins around the body. Each fin is a flat polygon plate.
 // =============================================================================
 
 type FinShape = [number, number][];
@@ -350,145 +802,229 @@ const FIN_DESIGNS: FinShape[] = [
   ],
 ];
 
-// Convert a fin outline into 3D line segments at the rocket tail, oriented at
-// `theta` radians around the rocket axis (X).
-function finOutlineAt(
-  design: FinShape,
-  theta: number,
-): THREE.Vector3[] {
+function finShape(design: FinShape): THREE.Shape {
+  const shape = new THREE.Shape();
+  shape.moveTo(design[0][0], design[0][1]);
+  for (let i = 1; i < design.length; i++) shape.lineTo(design[i][0], design[i][1]);
+  shape.closePath();
+  return shape;
+}
+
+function finOutlineLocal(design: FinShape): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
-  const c = Math.cos(theta);
-  const s = Math.sin(theta);
-  const project = (u: number, v: number) =>
-    new THREE.Vector3(ROCKET_TAIL_X + u, c * (ROCKET_R + v), s * (ROCKET_R + v));
   for (let i = 0; i < design.length; i++) {
     const [u1, v1] = design[i];
     const [u2, v2] = design[(i + 1) % design.length];
-    pts.push(project(u1, v1));
-    pts.push(project(u2, v2));
+    pts.push(new THREE.Vector3(u1, v1, 0), new THREE.Vector3(u2, v2, 0));
   }
   return pts;
 }
 
-// 3 fins around the body (every 120°). Theta = -90° puts one fin pointing
-// straight down (anchor), then the other two angled up-left/up-right.
 const FIN_THETAS = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6];
 
-const FinSet: React.FC<{ designIndex: number; opacity: number }> = ({
-  designIndex,
+const Fin: React.FC<{ designIdx: number; theta: number; opacity: number }> = ({
+  designIdx,
+  theta,
   opacity,
 }) => {
-  const points = useMemo(() => {
-    const design = FIN_DESIGNS[designIndex];
-    const pts: THREE.Vector3[] = [];
-    for (const theta of FIN_THETAS) {
-      pts.push(...finOutlineAt(design, theta));
-    }
-    return pts;
-  }, [designIndex]);
+  const { shape, lines } = useMemo(() => {
+    const design = FIN_DESIGNS[designIdx];
+    return { shape: finShape(design), lines: finOutlineLocal(design) };
+  }, [designIdx]);
+  return (
+    // Translate to the rocket tail; rotate around X to position the fin at
+    // angle theta; then translate outward by ROCKET_R so v=0 sits on the body.
+    <group position={[ROCKET_TAIL_X, 0, 0]} rotation={[theta, 0, 0]}>
+      <group position={[0, ROCKET_R, 0]}>
+        <mesh>
+          <shapeGeometry args={[shape]} />
+          <BlackFillMaterial doubleSide opacity={opacity} />
+        </mesh>
+        <Wireframe points={lines} opacity={opacity} />
+      </group>
+    </group>
+  );
+};
+
+const FinSet: React.FC<{ designIdx: number; opacity: number }> = ({
+  designIdx,
+  opacity,
+}) => {
   if (opacity <= 0.001) return null;
-  return <Wireframe points={points} opacity={opacity} />;
+  return (
+    <>
+      {FIN_THETAS.map((theta, i) => (
+        <Fin key={i} designIdx={designIdx} theta={theta} opacity={opacity} />
+      ))}
+    </>
+  );
 };
 
 // =============================================================================
-// Selector carousel — a horizontal strip of fin "preview cards" sliding
-// through a fixed focus frame. The currently-centered preview matches the
-// rocket's active fin design. The strip is rendered with multiple full cycles
-// of FIN_COUNT designs on both sides of center so wrap-around designs are
-// always visible — the first options appear after the last as the carousel
-// approaches the end of the loop.
+// Selector timeline — single horizontal track holding every part option in
+// the timeline (fins, fairings, engines, in order). Slides one slot per cycle,
+// stopping at each option. Section ticks visually group the categories.
 // =============================================================================
 
-const SELECTOR_Y = -2.6;
+const SELECTOR_Y = -2.7;
 const SLOT_W = 1.7;
 const SLOT_H = 1.3;
-const ICON_SCALE = 1.0;
-// Five full cycles of designs (one centered, two on each side) — guarantees
-// upcoming designs are visible past the focus at every moment of the loop.
-const STRIP_CYCLES = 5;
-const STRIP_COUNT = STRIP_CYCLES * FIN_COUNT;
-// Place the center of the strip on a slot whose index ≡ 0 (mod FIN_COUNT) so
-// design 0 sits at x=0 when offset=0.
-const CENTER_IDX = Math.floor(STRIP_CYCLES / 2) * FIN_COUNT;
-// Icons further than EDGE_FADE_NEAR from the focus start fading out, hitting
-// zero at EDGE_FADE_FAR — so the strip feels bounded rather than infinite.
-const EDGE_FADE_NEAR = SLOT_W * 2.2;
-const EDGE_FADE_FAR = SLOT_W * 4.0;
+// Render the full timeline plus enough extra cycles on each side so wrap-
+// around options remain visible at every offset.
+const STRIP_CYCLES = 3;
+const STRIP_COUNT = STRIP_CYCLES * TIMELINE_LENGTH;
+const CENTER_IDX = Math.floor(STRIP_CYCLES / 2) * TIMELINE_LENGTH;
+const EDGE_FADE_NEAR = SLOT_W * 3.2;
+const EDGE_FADE_FAR = SLOT_W * 5.5;
 
 function rectLines(w: number, h: number): THREE.Vector3[] {
   const hw = w / 2;
   const hh = h / 2;
   return [
-    new THREE.Vector3(-hw, -hh, 0),
-    new THREE.Vector3(hw, -hh, 0),
-    new THREE.Vector3(hw, -hh, 0),
-    new THREE.Vector3(hw, hh, 0),
-    new THREE.Vector3(hw, hh, 0),
-    new THREE.Vector3(-hw, hh, 0),
-    new THREE.Vector3(-hw, hh, 0),
-    new THREE.Vector3(-hw, -hh, 0),
+    new THREE.Vector3(-hw, -hh, 0), new THREE.Vector3(hw, -hh, 0),
+    new THREE.Vector3(hw, -hh, 0), new THREE.Vector3(hw, hh, 0),
+    new THREE.Vector3(hw, hh, 0), new THREE.Vector3(-hw, hh, 0),
+    new THREE.Vector3(-hw, hh, 0), new THREE.Vector3(-hw, -hh, 0),
   ];
 }
 
-function finIconLines(design: FinShape, scale: number): THREE.Vector3[] {
-  // Center the icon: compute bbox and translate so it sits centered at origin,
-  // then scale to fit in the slot.
-  let minU = Infinity,
-    maxU = -Infinity,
-    minV = Infinity,
-    maxV = -Infinity;
-  for (const [u, v] of design) {
-    if (u < minU) minU = u;
-    if (u > maxU) maxU = u;
-    if (v < minV) minV = v;
-    if (v > maxV) maxV = v;
+// Center an arbitrary 2D outline (list of (x,y)) inside the icon slot,
+// returning line segments.
+function centeredOutlineLines(
+  pts: [number, number][],
+  fitW: number,
+  fitH: number,
+): THREE.Vector3[] {
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
   }
-  const cu = (minU + maxU) / 2;
-  const cv = (minV + maxV) / 2;
-  const pts: THREE.Vector3[] = [];
-  for (let i = 0; i < design.length; i++) {
-    const [u1, v1] = design[i];
-    const [u2, v2] = design[(i + 1) % design.length];
-    pts.push(
-      new THREE.Vector3((u1 - cu) * scale, (v1 - cv) * scale, 0),
-      new THREE.Vector3((u2 - cu) * scale, (v2 - cv) * scale, 0),
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const w = maxX - minX;
+  const h = maxY - minY;
+  const scale = Math.min(fitW / Math.max(0.001, w), fitH / Math.max(0.001, h));
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    out.push(
+      new THREE.Vector3((x1 - cx) * scale, (y1 - cy) * scale, 0),
+      new THREE.Vector3((x2 - cx) * scale, (y2 - cy) * scale, 0),
     );
   }
-  return pts;
+  return out;
+}
+
+function iconLinesForOption(option: PartOption): THREE.Vector3[] {
+  const fitW = SLOT_W * 0.65;
+  const fitH = SLOT_H * 0.7;
+  if (option.category === "fin") {
+    return centeredOutlineLines(FIN_DESIGNS[option.designIdx], fitW, fitH);
+  }
+  if (option.category === "fairing") {
+    // Side profile: outline running tip→base→base (mirrored) → close.
+    const spec = FAIRING_DESIGNS[option.designIdx];
+    const profilePts: [number, number][] = [];
+    for (const [u, r] of spec.profile) profilePts.push([u, r]);
+    for (let i = spec.profile.length - 1; i >= 0; i--) {
+      const [u, r] = spec.profile[i];
+      profilePts.push([u, -r]);
+    }
+    return centeredOutlineLines(profilePts, fitW, fitH);
+  }
+  // engine
+  const spec = ENGINE_DESIGNS[option.designIdx];
+  if (spec.kind === "single") {
+    const pts: [number, number][] = [
+      [0, spec.topR],
+      [spec.length, spec.botR],
+      [spec.length, -spec.botR],
+      [0, -spec.topR],
+    ];
+    return centeredOutlineLines(pts, fitW, fitH);
+  }
+  if (spec.kind === "block") {
+    const pts: [number, number][] = [
+      [0, spec.height / 2],
+      [spec.length, spec.height / 2],
+      [spec.length, -spec.height / 2],
+      [0, -spec.height / 2],
+    ];
+    return centeredOutlineLines(pts, fitW, fitH);
+  }
+  // cluster — draw 3 small trapezoidal bells side by side as a single icon.
+  const segments: THREE.Vector3[] = [];
+  const trapW = spec.bellBotR * 1.6;
+  const trapH = spec.length;
+  const gap = trapW * 0.25;
+  const fitScale =
+    Math.min(fitW / (3 * trapW + 2 * gap), fitH / trapH) * 0.9;
+  for (let i = 0; i < 3; i++) {
+    const offsetX = (i - 1) * (trapW + gap);
+    const trap: [number, number][] = [
+      [offsetX - spec.bellTopR, -trapH / 2],
+      [offsetX + spec.bellTopR, -trapH / 2],
+      [offsetX + spec.bellBotR, trapH / 2],
+      [offsetX - spec.bellBotR, trapH / 2],
+    ];
+    for (let k = 0; k < trap.length; k++) {
+      const [x1, y1] = trap[k];
+      const [x2, y2] = trap[(k + 1) % trap.length];
+      segments.push(
+        new THREE.Vector3(x1 * fitScale, y1 * fitScale, 0),
+        new THREE.Vector3(x2 * fitScale, y2 * fitScale, 0),
+      );
+    }
+  }
+  return segments;
+}
+
+// Section dividers run BETWEEN timeline items whose categories differ — also
+// at the cyclic boundary (last→first). We draw them as short vertical ticks
+// between slots inside the sliding strip.
+function categoryBoundaryAfter(i: number): boolean {
+  const a = PART_TIMELINE[i].category;
+  const b = PART_TIMELINE[(i + 1) % TIMELINE_LENGTH].category;
+  return a !== b;
 }
 
 const SelectorStrip: React.FC<{
   offsetX: number;
-  currentIdx: number;
-}> = ({ offsetX, currentIdx }) => {
+}> = ({ offsetX }) => {
   const icons = useMemo(() => {
     return Array.from({ length: STRIP_COUNT }).map((_, i) => {
-      const designIdx = ((i % FIN_COUNT) + FIN_COUNT) % FIN_COUNT;
+      const tlIdx = ((i % TIMELINE_LENGTH) + TIMELINE_LENGTH) % TIMELINE_LENGTH;
+      const option = PART_TIMELINE[tlIdx];
       const slotX = (i - CENTER_IDX) * SLOT_W;
-      const points = finIconLines(FIN_DESIGNS[designIdx], ICON_SCALE);
-      return { slotX, designIdx, points };
+      return {
+        slotX,
+        tlIdx,
+        option,
+        points: iconLinesForOption(option),
+        dividerAfter: categoryBoundaryAfter(tlIdx),
+      };
     });
   }, []);
   const focusBox = useMemo(() => rectLines(SLOT_W * 0.95, SLOT_H), []);
+  const railLength = SLOT_W * 7;
   return (
     <group position={[0, SELECTOR_Y, 0]}>
-      {/* Focus frame stays at world x=0; highlights whichever icon is
-          centered. */}
+      {/* Focus frame stays at world x=0; highlights whichever icon is centered. */}
       <Wireframe points={focusBox} opacity={0.9} />
-      {/* Sliding strip of icons. The whole strip translates; individual icons
-          stay at fixed local positions. */}
+      {/* Sliding strip. */}
       <group position={[offsetX, 0, 0]}>
         {icons.map((icon, i) => {
-          // worldX = slotX + offsetX. The closer to 0, the more focused.
           const worldX = icon.slotX + offsetX;
           const absX = Math.abs(worldX);
-          const dist = absX / SLOT_W;
-          const focus = Math.max(0, 1 - dist);
+          const focus = Math.max(0, 1 - absX / SLOT_W);
           const baseOpacity = 0.35 + focus * 0.65;
-          const isCurrent = icon.designIdx === currentIdx && dist < 0.6;
-          // Edge falloff: icons drifting outside the visible track fade so
-          // the strip feels bounded, even though it cycles through wrap-around
-          // designs continuously.
           const edge = interpolate(
             absX,
             [EDGE_FADE_NEAR, EDGE_FADE_FAR],
@@ -497,22 +1033,35 @@ const SelectorStrip: React.FC<{
           );
           if (edge <= 0.001) return null;
           return (
-            <group key={i} position={[icon.slotX, 0, 0]}>
-              <Wireframe
-                points={icon.points}
-                opacity={(isCurrent ? 1 : baseOpacity) * edge}
-              />
-            </group>
+            <React.Fragment key={i}>
+              <group position={[icon.slotX, 0, 0]}>
+                <Wireframe
+                  points={icon.points}
+                  opacity={baseOpacity * edge}
+                />
+              </group>
+              {icon.dividerAfter ? (
+                // Short vertical tick centered between this slot and the next.
+                <group position={[icon.slotX + SLOT_W / 2, 0, 0]}>
+                  <Wireframe
+                    points={[
+                      new THREE.Vector3(0, -SLOT_H / 2 - 0.05, 0),
+                      new THREE.Vector3(0, SLOT_H / 2 + 0.05, 0),
+                    ]}
+                    opacity={0.65 * edge}
+                  />
+                </group>
+              ) : null}
+            </React.Fragment>
           );
         })}
       </group>
-      {/* Subtle baseline rails above/below the strip to make it feel like a
-          UI track. */}
+      {/* Track rails above/below the strip. */}
       <group position={[0, -SLOT_H / 2 - 0.15, 0]}>
         <Wireframe
           points={[
-            new THREE.Vector3(-6, 0, 0),
-            new THREE.Vector3(6, 0, 0),
+            new THREE.Vector3(-railLength, 0, 0),
+            new THREE.Vector3(railLength, 0, 0),
           ]}
           opacity={0.4}
         />
@@ -520,8 +1069,8 @@ const SelectorStrip: React.FC<{
       <group position={[0, SLOT_H / 2 + 0.15, 0]}>
         <Wireframe
           points={[
-            new THREE.Vector3(-6, 0, 0),
-            new THREE.Vector3(6, 0, 0),
+            new THREE.Vector3(-railLength, 0, 0),
+            new THREE.Vector3(railLength, 0, 0),
           ]}
           opacity={0.4}
         />
@@ -531,8 +1080,7 @@ const SelectorStrip: React.FC<{
 };
 
 // =============================================================================
-// Camera — fixed angle that frames the rocket and selector, with a subtle
-// loopable bob so the scene doesn't feel completely static.
+// Camera
 // =============================================================================
 
 const CAM_BASE = new THREE.Vector3(4, 4, 17);
@@ -541,7 +1089,6 @@ const CAM_LOOK = new THREE.Vector3(0, -0.5, 0);
 const CameraRig: React.FC<{ frame: number }> = ({ frame }) => {
   const { camera } = useThree();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
-  // Tiny bob: ±0.4 vertical, ±0.25 horizontal sway — keeps the camera alive.
   const bobY = Math.sin(loopT * Math.PI * 2) * 0.4;
   const swayX = Math.cos(loopT * Math.PI * 2) * 0.25;
   camera.position.set(CAM_BASE.x + swayX, CAM_BASE.y + bobY, CAM_BASE.z);
@@ -554,20 +1101,24 @@ const CameraRig: React.FC<{ frame: number }> = ({ frame }) => {
 // Scene
 // =============================================================================
 
+// Engine attachment X — used to position the exhaust plume so it emerges from
+// behind whichever engine is active.
+function engineTailX(designIdx: number): number {
+  const spec = ENGINE_DESIGNS[designIdx];
+  return ROCKET_TAIL_X - spec.length;
+}
+
 const Scene: React.FC = () => {
   const frame = useCurrentFrame();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
 
-  // Continuous index that moves through the carousel: integer part = current
-  // fin design; fractional part = progress through the current cycle.
-  const stepFloat = loopT * FIN_COUNT;
+  const stepFloat = loopT * TIMELINE_LENGTH;
   const intIdx = Math.floor(stepFloat);
   const cycleT = stepFloat - intIdx;
-  const currentIdx = ((intIdx % FIN_COUNT) + FIN_COUNT) % FIN_COUNT;
-  const nextIdx = (currentIdx + 1) % FIN_COUNT;
+  const currentIdx =
+    ((intIdx % TIMELINE_LENGTH) + TIMELINE_LENGTH) % TIMELINE_LENGTH;
+  const nextIdx = (currentIdx + 1) % TIMELINE_LENGTH;
 
-  // Slide animation: stopped on `currentIdx` for [0, SLIDE_START), then eases
-  // one slot to `nextIdx` between SLIDE_START and 1.
   const slideProgress = interpolate(cycleT, [SLIDE_START, 1.0], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -575,19 +1126,35 @@ const Scene: React.FC = () => {
   });
   const selectorOffsetX = -(intIdx + slideProgress) * SLOT_W;
 
-  // Rocket fin cross-fade — old fades out, new fades in, in lockstep with
-  // the slide so the swap visually corresponds to the carousel landing.
-  const oldFinOpacity = interpolate(cycleT, [SLIDE_START, 1.0], [1, 0], {
+  // Sequential transition for the ONE category that's changing in this cycle:
+  // the old element fades out (70ms) THEN the new fades in (130ms). The other
+  // categories stay at their previous design at full opacity.
+  const FADE_OUT_MS = 70;
+  const FADE_IN_MS = 130;
+  const cycleMs = SECONDS_PER_STOP * 1000;
+  const fadeOutEnd = SLIDE_START + FADE_OUT_MS / cycleMs;
+  const fadeInEnd = fadeOutEnd + FADE_IN_MS / cycleMs;
+  const oldOpacity = interpolate(cycleT, [SLIDE_START, fadeOutEnd], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: easeInOut,
   });
-  const newFinOpacity = 1 - oldFinOpacity;
+  const newOpacity = interpolate(cycleT, [fadeOutEnd, fadeInEnd], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: easeInOut,
+  });
+  const changing = PART_TIMELINE[nextIdx].category;
+  const oldState = steadyStateAt(currentIdx);
+  const newState = steadyStateAt(nextIdx);
 
-  // Subtle hover bob on the rocket itself.
+  // Plume origin tracks the engine tail. During an engine swap, follow the
+  // currently-dominant choice (whichever has the higher opacity).
+  const activeEngine =
+    changing === "engine" && newOpacity > 0.5 ? newState.engine : oldState.engine;
+  const plumeStartX = engineTailX(activeEngine);
+
   const rocketBob = Math.sin(loopT * Math.PI * 4) * 0.08;
-
-  const bodyPts = useMemo(() => rocketBodyLines(), []);
 
   return (
     <>
@@ -595,23 +1162,45 @@ const Scene: React.FC = () => {
       <ambientLight intensity={0.6} />
       <directionalLight position={[10, 15, 10]} intensity={0.5} />
 
-      {/* Star field sits behind the rocket. */}
       <Stars frame={frame} />
 
-      {/* Rocket — body stays put; fins cross-fade as the design swaps.
-          Exhaust plume rides the bob so it stays anchored to the engine. */}
       <group position={[0, rocketBob, 0]}>
-        <Exhaust frame={frame} />
-        <Wireframe points={bodyPts} />
-        <FinSet designIndex={currentIdx} opacity={oldFinOpacity} />
-        <FinSet designIndex={nextIdx} opacity={newFinOpacity} />
+        <Exhaust frame={frame} plumeStartX={plumeStartX} />
+
+        <RocketBody />
+
+        {/* Fairing */}
+        {changing === "fairing" ? (
+          <>
+            <Fairing designIdx={oldState.fairing} opacity={oldOpacity} />
+            <Fairing designIdx={newState.fairing} opacity={newOpacity} />
+          </>
+        ) : (
+          <Fairing designIdx={oldState.fairing} opacity={1} />
+        )}
+
+        {/* Engine */}
+        {changing === "engine" ? (
+          <>
+            <Engine designIdx={oldState.engine} opacity={oldOpacity} />
+            <Engine designIdx={newState.engine} opacity={newOpacity} />
+          </>
+        ) : (
+          <Engine designIdx={oldState.engine} opacity={1} />
+        )}
+
+        {/* Fins */}
+        {changing === "fin" ? (
+          <>
+            <FinSet designIdx={oldState.fin} opacity={oldOpacity} />
+            <FinSet designIdx={newState.fin} opacity={newOpacity} />
+          </>
+        ) : (
+          <FinSet designIdx={oldState.fin} opacity={1} />
+        )}
       </group>
 
-      {/* Selector carousel below. */}
-      <SelectorStrip
-        offsetX={selectorOffsetX}
-        currentIdx={oldFinOpacity > 0.5 ? currentIdx : nextIdx}
-      />
+      <SelectorStrip offsetX={selectorOffsetX} />
     </>
   );
 };
