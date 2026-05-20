@@ -861,21 +861,15 @@ const FinSet: React.FC<{ designIdx: number; opacity: number }> = ({
 };
 
 // =============================================================================
-// Selector timeline — single horizontal track holding every part option in
-// the timeline (fins, fairings, engines, in order). Slides one slot per cycle,
-// stopping at each option. Section ticks visually group the categories.
+// Mini-selectors — one per part category. Each is a small strip of icons
+// (only that category's options) with a focus marker that highlights the
+// currently-selected option. Each is attached to its rocket part via a 2D
+// dashed callout (PartCallouts overlay below), matching the arrow style from
+// the keynote scene.
 // =============================================================================
 
-const SELECTOR_Y = -2.7;
-const SLOT_W = 1.7;
-const SLOT_H = 1.3;
-// Render the full timeline plus enough extra cycles on each side so wrap-
-// around options remain visible at every offset.
-const STRIP_CYCLES = 3;
-const STRIP_COUNT = STRIP_CYCLES * TIMELINE_LENGTH;
-const CENTER_IDX = Math.floor(STRIP_CYCLES / 2) * TIMELINE_LENGTH;
-const EDGE_FADE_NEAR = SLOT_W * 3.2;
-const EDGE_FADE_FAR = SLOT_W * 5.5;
+const MINI_SLOT_W = 1.1;
+const MINI_SLOT_H = 1.2;
 
 function rectLines(w: number, h: number): THREE.Vector3[] {
   const hw = w / 2;
@@ -888,8 +882,6 @@ function rectLines(w: number, h: number): THREE.Vector3[] {
   ];
 }
 
-// Center an arbitrary 2D outline (list of (x,y)) inside the icon slot,
-// returning line segments.
 function centeredOutlineLines(
   pts: [number, number][],
   fitW: number,
@@ -922,14 +914,15 @@ function centeredOutlineLines(
   return out;
 }
 
-function iconLinesForOption(option: PartOption): THREE.Vector3[] {
-  const fitW = SLOT_W * 0.65;
-  const fitH = SLOT_H * 0.7;
+function iconLinesForOption(
+  option: PartOption,
+  fitW: number,
+  fitH: number,
+): THREE.Vector3[] {
   if (option.category === "fin") {
     return centeredOutlineLines(FIN_DESIGNS[option.designIdx], fitW, fitH);
   }
   if (option.category === "fairing") {
-    // Side profile: outline running tip→base→base (mirrored) → close.
     const spec = FAIRING_DESIGNS[option.designIdx];
     const profilePts: [number, number][] = [];
     for (const [u, r] of spec.profile) profilePts.push([u, r]);
@@ -939,35 +932,39 @@ function iconLinesForOption(option: PartOption): THREE.Vector3[] {
     }
     return centeredOutlineLines(profilePts, fitW, fitH);
   }
-  // engine
   const spec = ENGINE_DESIGNS[option.designIdx];
   if (spec.kind === "single") {
-    const pts: [number, number][] = [
-      [0, spec.topR],
-      [spec.length, spec.botR],
-      [spec.length, -spec.botR],
-      [0, -spec.topR],
-    ];
-    return centeredOutlineLines(pts, fitW, fitH);
+    return centeredOutlineLines(
+      [
+        [0, spec.topR],
+        [spec.length, spec.botR],
+        [spec.length, -spec.botR],
+        [0, -spec.topR],
+      ],
+      fitW,
+      fitH,
+    );
   }
   if (spec.kind === "block") {
-    const pts: [number, number][] = [
-      [0, spec.height / 2],
-      [spec.length, spec.height / 2],
-      [spec.length, -spec.height / 2],
-      [0, -spec.height / 2],
-    ];
-    return centeredOutlineLines(pts, fitW, fitH);
+    return centeredOutlineLines(
+      [
+        [0, spec.height / 2],
+        [spec.length, spec.height / 2],
+        [spec.length, -spec.height / 2],
+        [0, -spec.height / 2],
+      ],
+      fitW,
+      fitH,
+    );
   }
-  // cluster — draw 3 small trapezoidal bells side by side as a single icon.
+  // cluster — three small trapezoids side by side.
   const segments: THREE.Vector3[] = [];
-  const trapW = spec.bellBotR * 1.6;
   const trapH = spec.length;
-  const gap = trapW * 0.25;
-  const fitScale =
-    Math.min(fitW / (3 * trapW + 2 * gap), fitH / trapH) * 0.9;
+  const gap = spec.bellBotR * 0.4;
+  const totalW = 3 * (2 * spec.bellBotR) + 2 * gap;
+  const fitScale = Math.min(fitW / totalW, fitH / trapH) * 0.95;
   for (let i = 0; i < 3; i++) {
-    const offsetX = (i - 1) * (trapW + gap);
+    const offsetX = (i - 1) * (2 * spec.bellBotR + gap);
     const trap: [number, number][] = [
       [offsetX - spec.bellTopR, -trapH / 2],
       [offsetX + spec.bellTopR, -trapH / 2],
@@ -986,113 +983,126 @@ function iconLinesForOption(option: PartOption): THREE.Vector3[] {
   return segments;
 }
 
-// Section dividers run BETWEEN timeline items whose categories differ — also
-// at the cyclic boundary (last→first). We draw them as short vertical ticks
-// between slots inside the sliding strip.
-function categoryBoundaryAfter(i: number): boolean {
-  const a = PART_TIMELINE[i].category;
-  const b = PART_TIMELINE[(i + 1) % TIMELINE_LENGTH].category;
-  return a !== b;
+interface MiniSelectorProps {
+  category: PartCategory;
+  count: number; // number of options in this category
+  selectedF: number; // fractional selected index (animates during transition)
+  position: [number, number, number];
 }
 
-const SelectorStrip: React.FC<{
-  offsetX: number;
-}> = ({ offsetX }) => {
+const MiniSelector: React.FC<MiniSelectorProps> = ({
+  category,
+  count,
+  selectedF,
+  position,
+}) => {
+  const iconFitW = MINI_SLOT_W * 0.72;
+  const iconFitH = MINI_SLOT_H * 0.72;
   const icons = useMemo(() => {
-    return Array.from({ length: STRIP_COUNT }).map((_, i) => {
-      const tlIdx = ((i % TIMELINE_LENGTH) + TIMELINE_LENGTH) % TIMELINE_LENGTH;
-      const option = PART_TIMELINE[tlIdx];
-      const slotX = (i - CENTER_IDX) * SLOT_W;
-      return {
-        slotX,
-        tlIdx,
-        option,
-        points: iconLinesForOption(option),
-        dividerAfter: categoryBoundaryAfter(tlIdx),
-      };
-    });
-  }, []);
-  const focusBox = useMemo(() => rectLines(SLOT_W * 0.95, SLOT_H), []);
-  const railLength = SLOT_W * 7;
+    return Array.from({ length: count }).map((_, i) =>
+      iconLinesForOption({ category, designIdx: i }, iconFitW, iconFitH),
+    );
+  }, [category, count, iconFitW, iconFitH]);
+  const focusBox = useMemo(
+    () => rectLines(MINI_SLOT_W * 0.95, MINI_SLOT_H * 0.95),
+    [],
+  );
+  const totalWidth = (count - 1) * MINI_SLOT_W;
+  // Rail line spanning the entire selector width — visual track for the focus
+  // marker. Half-slot padding on each end.
+  const railHalf = totalWidth / 2 + MINI_SLOT_W * 0.5;
   return (
-    <group position={[0, SELECTOR_Y, 0]}>
-      {/* Focus frame stays at world x=0; highlights whichever icon is centered. */}
-      <Wireframe points={focusBox} opacity={0.9} />
-      {/* Sliding strip. */}
-      <group position={[offsetX, 0, 0]}>
-        {icons.map((icon, i) => {
-          const worldX = icon.slotX + offsetX;
-          const absX = Math.abs(worldX);
-          const focus = Math.max(0, 1 - absX / SLOT_W);
-          const baseOpacity = 0.35 + focus * 0.65;
-          const edge = interpolate(
-            absX,
-            [EDGE_FADE_NEAR, EDGE_FADE_FAR],
-            [1, 0],
-            { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
-          );
-          if (edge <= 0.001) return null;
-          return (
-            <React.Fragment key={i}>
-              <group position={[icon.slotX, 0, 0]}>
-                <Wireframe
-                  points={icon.points}
-                  opacity={baseOpacity * edge}
-                />
-              </group>
-              {icon.dividerAfter ? (
-                // Short vertical tick centered between this slot and the next.
-                <group position={[icon.slotX + SLOT_W / 2, 0, 0]}>
-                  <Wireframe
-                    points={[
-                      new THREE.Vector3(0, -SLOT_H / 2 - 0.05, 0),
-                      new THREE.Vector3(0, SLOT_H / 2 + 0.05, 0),
-                    ]}
-                    opacity={0.65 * edge}
-                  />
-                </group>
-              ) : null}
-            </React.Fragment>
-          );
-        })}
-      </group>
-      {/* Track rails above/below the strip. */}
-      <group position={[0, -SLOT_H / 2 - 0.15, 0]}>
-        <Wireframe
-          points={[
-            new THREE.Vector3(-railLength, 0, 0),
-            new THREE.Vector3(railLength, 0, 0),
-          ]}
-          opacity={0.4}
-        />
-      </group>
-      <group position={[0, SLOT_H / 2 + 0.15, 0]}>
-        <Wireframe
-          points={[
-            new THREE.Vector3(-railLength, 0, 0),
-            new THREE.Vector3(railLength, 0, 0),
-          ]}
-          opacity={0.4}
-        />
+    <group position={position}>
+      {/* Track rails top/bottom — same dashed-style aesthetic as the rest. */}
+      <Wireframe
+        points={[
+          new THREE.Vector3(-railHalf, MINI_SLOT_H * 0.55, 0),
+          new THREE.Vector3(railHalf, MINI_SLOT_H * 0.55, 0),
+        ]}
+        opacity={0.35}
+      />
+      <Wireframe
+        points={[
+          new THREE.Vector3(-railHalf, -MINI_SLOT_H * 0.55, 0),
+          new THREE.Vector3(railHalf, -MINI_SLOT_H * 0.55, 0),
+        ]}
+        opacity={0.35}
+      />
+      {/* Options laid out left-to-right, centered around x=0. */}
+      {icons.map((pts, i) => {
+        const x = i * MINI_SLOT_W - totalWidth / 2;
+        const focusDist = Math.abs(i - selectedF);
+        const focus = Math.max(0, 1 - focusDist);
+        const opacity = 0.35 + focus * 0.65;
+        return (
+          <group key={i} position={[x, 0, 0]}>
+            <Wireframe points={pts} opacity={opacity} />
+          </group>
+        );
+      })}
+      {/* Focus frame slides smoothly to the currently-selected slot. */}
+      <group position={[selectedF * MINI_SLOT_W - totalWidth / 2, 0, 0]}>
+        <Wireframe points={focusBox} opacity={1} />
       </group>
     </group>
   );
 };
 
+// Mini-selector 3D positions and the rocket-part anchor each callout points
+// to. The anchor is in world coords, on the actual rocket part being labelled.
+const MINI_SELECTOR_LAYOUT: {
+  category: PartCategory;
+  count: number;
+  selectorPos: [number, number, number];
+  anchor: [number, number, number];
+}[] = [
+  {
+    category: "fairing",
+    count: FAIRING_DESIGNS.length,
+    selectorPos: [2.3, 2.1, 0],
+    anchor: [ROCKET_BODY_END_X + 0.5, ROCKET_R * 0.4, 0],
+  },
+  {
+    category: "fin",
+    count: FIN_DESIGNS.length,
+    selectorPos: [0.4, -2.4, 0],
+    anchor: [ROCKET_TAIL_X + 0.3, -ROCKET_R * 1.4, 0],
+  },
+  {
+    category: "engine",
+    count: ENGINE_DESIGNS.length,
+    selectorPos: [-4.6, -2.2, 0],
+    anchor: [ROCKET_TAIL_X - 0.2, -ROCKET_R * 0.3, 0],
+  },
+];
+
 // =============================================================================
-// Camera
+// Camera — extracted so the 2D callout overlay can reconstruct the projector
+// with the exact same transform as the live 3D camera.
 // =============================================================================
 
 const CAM_BASE = new THREE.Vector3(4, 4, 17);
 const CAM_LOOK = new THREE.Vector3(0, -0.5, 0);
+const CAM_FOV = 32;
+
+function cameraStateAt(loopT: number): {
+  position: THREE.Vector3;
+  lookAt: THREE.Vector3;
+} {
+  const bobY = Math.sin(loopT * Math.PI * 2) * 0.4;
+  const swayX = Math.cos(loopT * Math.PI * 2) * 0.25;
+  return {
+    position: new THREE.Vector3(CAM_BASE.x + swayX, CAM_BASE.y + bobY, CAM_BASE.z),
+    lookAt: CAM_LOOK,
+  };
+}
 
 const CameraRig: React.FC<{ frame: number }> = ({ frame }) => {
   const { camera } = useThree();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
-  const bobY = Math.sin(loopT * Math.PI * 2) * 0.4;
-  const swayX = Math.cos(loopT * Math.PI * 2) * 0.25;
-  camera.position.set(CAM_BASE.x + swayX, CAM_BASE.y + bobY, CAM_BASE.z);
-  camera.lookAt(CAM_LOOK);
+  const { position, lookAt } = cameraStateAt(loopT);
+  camera.position.copy(position);
+  camera.lookAt(lookAt);
   camera.updateMatrixWorld();
   return null;
 };
@@ -1124,7 +1134,6 @@ const Scene: React.FC = () => {
     extrapolateRight: "clamp",
     easing: easeInOut,
   });
-  const selectorOffsetX = -(intIdx + slideProgress) * SLOT_W;
 
   // Sequential transition for the ONE category that's changing in this cycle:
   // the old element fades out (70ms) THEN the new fades in (130ms). The other
@@ -1200,8 +1209,97 @@ const Scene: React.FC = () => {
         )}
       </group>
 
-      <SelectorStrip offsetX={selectorOffsetX} />
+      {/* Mini-selectors — each highlights its own current selection. The
+          selector for the changing category slides its focus marker smoothly
+          from the old design to the new one during the slide phase. */}
+      {MINI_SELECTOR_LAYOUT.map(({ category, count, selectorPos }) => {
+        const oldIdx = oldState[category];
+        const newIdx = newState[category];
+        const selectedF =
+          changing === category
+            ? oldIdx + (newIdx - oldIdx) * slideProgress
+            : oldIdx;
+        return (
+          <MiniSelector
+            key={category}
+            category={category}
+            count={count}
+            selectedF={selectedF}
+            position={selectorPos}
+          />
+        );
+      })}
     </>
+  );
+};
+
+// =============================================================================
+// 2D overlay — dashed callout lines from each mini-selector to its rocket
+// part, projected through the same camera the 3D scene uses. Same line style
+// as the keynote scene's layer labels.
+// =============================================================================
+
+function makeProjector(width: number, height: number, loopT: number) {
+  const cam = new THREE.PerspectiveCamera(CAM_FOV, width / height, 0.1, 1000);
+  const { position, lookAt } = cameraStateAt(loopT);
+  cam.position.copy(position);
+  cam.lookAt(lookAt);
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+  return (x: number, y: number, z: number) => {
+    const p = new THREE.Vector3(x, y, z).project(cam);
+    return {
+      x: ((p.x + 1) * width) / 2,
+      y: ((1 - p.y) * height) / 2,
+    };
+  };
+}
+
+const PartCallouts: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { width, height } = useVideoConfig();
+  const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
+  const project = makeProjector(width, height, loopT);
+  const rocketBob = Math.sin(loopT * Math.PI * 4) * 0.08;
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none" }}>
+      <svg width={width} height={height} style={{ position: "absolute", inset: 0 }}>
+        {MINI_SELECTOR_LAYOUT.map(({ category, selectorPos, anchor }) => {
+          // Rocket parts bob with rocketBob; selectors sit in world coords
+          // outside the bobbing group.
+          const a = project(anchor[0], anchor[1] + rocketBob, anchor[2]);
+          // Attach to the selector's TOP or BOTTOM edge — whichever side
+          // sits closer (in 2D) to the part anchor. Top/bottom of the strip
+          // are MINI_SLOT_H/2 above/below the selector center in world Y.
+          const halfH = MINI_SLOT_H * 0.55;
+          const topEdge = project(
+            selectorPos[0],
+            selectorPos[1] + halfH,
+            selectorPos[2],
+          );
+          const botEdge = project(
+            selectorPos[0],
+            selectorPos[1] - halfH,
+            selectorPos[2],
+          );
+          const distTop = Math.hypot(a.x - topEdge.x, a.y - topEdge.y);
+          const distBot = Math.hypot(a.x - botEdge.x, a.y - botEdge.y);
+          const edge = distTop < distBot ? topEdge : botEdge;
+          return (
+            <line
+              key={category}
+              x1={a.x}
+              y1={a.y}
+              x2={edge.x}
+              y2={edge.y}
+              stroke="rgba(255,255,255,0.55)"
+              strokeWidth={1.2}
+              strokeDasharray="6 6"
+            />
+          );
+        })}
+      </svg>
+    </AbsoluteFill>
   );
 };
 
@@ -1219,11 +1317,12 @@ export const RocketScene: React.FC<RocketSceneProps> = () => {
       <ThreeCanvas
         width={width}
         height={height}
-        camera={{ position: [4, 4, 17], fov: 32 }}
+        camera={{ position: [4, 4, 17], fov: CAM_FOV }}
         orthographic={false}
       >
         <Scene />
       </ThreeCanvas>
+      <PartCallouts />
     </AbsoluteFill>
   );
 };
