@@ -1,6 +1,12 @@
 import "./index.css";
 import { Composition } from "remotion";
 import { KeynoteScene, keynoteSchema } from "./Composition";
+import { AIBoxScene, aiBoxSchema } from "./BoxComposition";
+import {
+  RocketScene,
+  rocketSchema,
+  ROCKET_LOOP_FRAMES,
+} from "./RocketComposition";
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -19,6 +25,26 @@ export const RemotionRoot: React.FC = () => {
           prismSliceCount: 16,
           prismSliceOpacity: 1,
         }}
+      />
+      <Composition
+        id="AIBox"
+        component={AIBoxScene}
+        durationInFrames={390}
+        fps={60}
+        width={1920}
+        height={1080}
+        schema={aiBoxSchema}
+        defaultProps={{}}
+      />
+      <Composition
+        id="Rocket"
+        component={RocketScene}
+        durationInFrames={ROCKET_LOOP_FRAMES}
+        fps={60}
+        width={1920}
+        height={1080}
+        schema={rocketSchema}
+        defaultProps={{}}
       />
     </>
   );
