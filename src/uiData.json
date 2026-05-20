@@ -1,0 +1,230 @@
+{
+  "_comment": "Sample mobile UI as a tree of nested CONTAINERS. Coordinates are in iPhone-pt-like units (390 x 844). Every node has a bbox [x, y, w, h] with (0,0) at top-left. Leaves additionally carry a `kind` that the wireframe renderer uses to pick a primitive (image, text, etc.) — but inspector cards render the same data as pure rectangle outlines so each card is unambiguously the bbox tree of one node in this file.",
+  "screen": { "w": 390, "h": 844 },
+  "tree": {
+    "id": "root",
+    "label": "ROOT_VIEW",
+    "bbox": [0, 0, 390, 844],
+    "children": [
+      {
+        "id": "status_bar",
+        "label": "STATUS_BAR",
+        "bbox": [0, 0, 390, 44],
+        "children": [
+          { "id": "time", "kind": "text", "bbox": [24, 16, 50, 14] },
+          { "id": "signal", "kind": "icon", "bbox": [316, 18, 18, 12] },
+          { "id": "wifi", "kind": "icon", "bbox": [338, 18, 16, 12] },
+          { "id": "battery", "kind": "battery", "bbox": [358, 18, 24, 12] }
+        ]
+      },
+      {
+        "id": "header",
+        "label": "HEADER_CONTAINER",
+        "bbox": [0, 44, 390, 56],
+        "children": [
+          { "id": "header_title", "kind": "text", "bbox": [20, 56, 190, 30] },
+          { "id": "header_action_left", "kind": "iconBtn", "bbox": [300, 54, 38, 38] },
+          { "id": "header_action_right", "kind": "iconBtn", "bbox": [344, 54, 38, 38] },
+          { "id": "header_divider", "kind": "hline", "bbox": [0, 100, 390, 1] }
+        ]
+      },
+      {
+        "id": "list",
+        "label": "LIST_VIEW",
+        "bbox": [0, 100, 390, 660],
+        "children": [
+          {
+            "id": "scroll",
+            "label": "SCROLL_VIEW",
+            "bbox": [0, 100, 390, 660],
+            "children": [
+              {
+                "id": "item_0",
+                "label": "ITEM_CELL_0",
+                "bbox": [0, 100, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_0",
+                    "label": "ICON_IMAGE_WRAPPER",
+                    "bbox": [10, 110, 72, 72],
+                    "children": [
+                      { "id": "icon_0", "label": "ICON", "kind": "image", "bbox": [16, 116, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_0",
+                    "label": "DETAILS",
+                    "bbox": [88, 110, 270, 76],
+                    "children": [
+                      { "id": "label_0", "label": "DETAILS_LABEL", "kind": "text", "bbox": [88, 124, 200, 20] },
+                      { "id": "sublabel_0", "kind": "text", "bbox": [88, 152, 240, 16] }
+                    ]
+                  },
+                  { "id": "chevron_0", "kind": "chevron", "bbox": [362, 140, 12, 16] },
+                  { "id": "divider_0", "kind": "hline", "bbox": [16, 196, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_1",
+                "bbox": [0, 196, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_1",
+                    "bbox": [10, 206, 72, 72],
+                    "children": [
+                      { "id": "icon_1", "label": "ICON", "kind": "image", "bbox": [16, 212, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_1",
+                    "bbox": [88, 206, 270, 76],
+                    "children": [
+                      { "id": "label_1", "kind": "text", "bbox": [88, 220, 170, 20] },
+                      { "id": "sublabel_1", "kind": "text", "bbox": [88, 248, 210, 16] }
+                    ]
+                  },
+                  { "id": "chevron_1", "kind": "chevron", "bbox": [362, 236, 12, 16] },
+                  { "id": "divider_1", "kind": "hline", "bbox": [16, 292, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_2",
+                "bbox": [0, 292, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_2",
+                    "bbox": [10, 302, 72, 72],
+                    "children": [
+                      { "id": "icon_2", "kind": "image", "bbox": [16, 308, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_2",
+                    "bbox": [88, 302, 270, 76],
+                    "children": [
+                      { "id": "label_2", "kind": "text", "bbox": [88, 316, 220, 20] },
+                      { "id": "sublabel_2", "kind": "text", "bbox": [88, 344, 180, 16] }
+                    ]
+                  },
+                  { "id": "chevron_2", "kind": "chevron", "bbox": [362, 332, 12, 16] },
+                  { "id": "divider_2", "kind": "hline", "bbox": [16, 388, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_3",
+                "bbox": [0, 388, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_3",
+                    "bbox": [10, 398, 72, 72],
+                    "children": [
+                      { "id": "icon_3", "kind": "image", "bbox": [16, 404, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_3",
+                    "bbox": [88, 398, 270, 76],
+                    "children": [
+                      { "id": "label_3", "kind": "text", "bbox": [88, 412, 150, 20] },
+                      { "id": "sublabel_3", "kind": "text", "bbox": [88, 440, 230, 16] }
+                    ]
+                  },
+                  { "id": "chevron_3", "kind": "chevron", "bbox": [362, 428, 12, 16] },
+                  { "id": "divider_3", "kind": "hline", "bbox": [16, 484, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_4",
+                "bbox": [0, 484, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_4",
+                    "bbox": [10, 494, 72, 72],
+                    "children": [
+                      { "id": "icon_4", "kind": "image", "bbox": [16, 500, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_4",
+                    "bbox": [88, 494, 270, 76],
+                    "children": [
+                      { "id": "label_4", "kind": "text", "bbox": [88, 508, 200, 20] },
+                      { "id": "sublabel_4", "kind": "text", "bbox": [88, 536, 250, 16] }
+                    ]
+                  },
+                  { "id": "chevron_4", "kind": "chevron", "bbox": [362, 524, 12, 16] },
+                  { "id": "divider_4", "kind": "hline", "bbox": [16, 580, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_5",
+                "bbox": [0, 580, 390, 96],
+                "children": [
+                  {
+                    "id": "wrapper_5",
+                    "bbox": [10, 590, 72, 72],
+                    "children": [
+                      { "id": "icon_5", "kind": "image", "bbox": [16, 596, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_5",
+                    "bbox": [88, 590, 270, 76],
+                    "children": [
+                      { "id": "label_5", "kind": "text", "bbox": [88, 604, 180, 20] },
+                      { "id": "sublabel_5", "kind": "text", "bbox": [88, 632, 220, 16] }
+                    ]
+                  },
+                  { "id": "chevron_5", "kind": "chevron", "bbox": [362, 620, 12, 16] },
+                  { "id": "divider_5", "kind": "hline", "bbox": [16, 676, 374, 1] }
+                ]
+              },
+              {
+                "id": "item_6",
+                "bbox": [0, 676, 390, 84],
+                "children": [
+                  {
+                    "id": "wrapper_6",
+                    "bbox": [10, 686, 72, 72],
+                    "children": [
+                      { "id": "icon_6", "kind": "image", "bbox": [16, 692, 60, 60] }
+                    ]
+                  },
+                  {
+                    "id": "details_6",
+                    "bbox": [88, 686, 270, 76],
+                    "children": [
+                      { "id": "label_6", "kind": "text", "bbox": [88, 700, 190, 20] },
+                      { "id": "sublabel_6", "kind": "text", "bbox": [88, 728, 200, 16] }
+                    ]
+                  },
+                  { "id": "chevron_6", "kind": "chevron", "bbox": [362, 716, 12, 16] }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "tab_bar",
+        "label": "TAB_BAR",
+        "bbox": [0, 760, 390, 84],
+        "children": [
+          { "id": "tab_divider", "kind": "hline", "bbox": [0, 760, 390, 1] },
+          { "id": "tab_home", "kind": "tabIcon", "bbox": [38, 774, 36, 36] },
+          { "id": "tab_search", "kind": "tabIcon", "bbox": [128, 774, 36, 36] },
+          { "id": "tab_library", "kind": "tabIcon", "bbox": [218, 774, 36, 36] },
+          { "id": "tab_profile", "kind": "tabIcon", "bbox": [308, 774, 36, 36] }
+        ]
+      }
+    ]
+  },
+  "path": [
+    { "label": "ROOT_VIEW",          "nodeId": "root" },
+    { "label": "LIST_VIEW",          "nodeId": "list" },
+    { "label": "SCROLL_VIEW",        "nodeId": "scroll" },
+    { "label": "ITEM_CELL_0",        "nodeId": "item_0" },
+    { "label": "ICON_IMAGE_WRAPPER", "nodeId": "wrapper_0" },
+    { "label": "ICON",               "nodeId": "icon_0" }
+  ]
+}
