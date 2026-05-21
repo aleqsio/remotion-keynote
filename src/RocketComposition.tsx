@@ -110,7 +110,10 @@ const BlackFillMaterial: React.FC<{
 
 const STAR_COUNT = 220;
 const STAR_REGION = { x: 60, y: 28, z: 30 };
-const STAR_SPEED = 0.06;
+// Picked so STAR_SPEED × LOOP_FRAMES is exactly STAR_REGION.x (= 60 / 960):
+// every star scrolls one full region width per loop, so the field returns to
+// its starting positions at the seam — no visible jump.
+const STAR_SPEED = STAR_REGION.x / LOOP_FRAMES;
 
 interface Star {
   x: number;
@@ -427,7 +430,14 @@ const ENGINE_DESIGNS: EngineSpec[] = [
     botR: ROCKET_R * 0.95,
     length: 0.55,
   },
-  // 1: cluster
+  // 1: square block
+  {
+    kind: "block",
+    width: ROCKET_R * 1.6,
+    height: ROCKET_R * 1.6,
+    length: 0.45,
+  },
+  // 2: cluster of 3 boosters
   {
     kind: "cluster",
     count: 3,
@@ -435,13 +445,6 @@ const ENGINE_DESIGNS: EngineSpec[] = [
     bellBotR: ROCKET_R * 0.34,
     length: 0.4,
     ringR: ROCKET_R * 0.55,
-  },
-  // 2: square block
-  {
-    kind: "block",
-    width: ROCKET_R * 1.6,
-    height: ROCKET_R * 1.6,
-    length: 0.45,
   },
 ];
 
@@ -1077,32 +1080,59 @@ const MINI_SELECTOR_LAYOUT: {
 ];
 
 // =============================================================================
-// Camera — extracted so the 2D callout overlay can reconstruct the projector
-// with the exact same transform as the live 3D camera.
+// Camera — two modes selectable via the `cameraMode` prop:
+//   "isometric"   — orthographic, locked, equal angles to each world axis
+//   "perspective" — the original 3/4 perspective view with subtle bob/sway
+// Both modes share cameraStateAt() so CameraRig and the 2D callout projector
+// stay in sync.
 // =============================================================================
 
-const CAM_BASE = new THREE.Vector3(4, 4, 17);
-const CAM_LOOK = new THREE.Vector3(0, -0.5, 0);
-const CAM_FOV = 32;
+type CameraMode = "isometric" | "perspective";
 
-function cameraStateAt(loopT: number): {
-  position: THREE.Vector3;
-  lookAt: THREE.Vector3;
-} {
+// Isometric (orthographic) — (k, k, k) looking at origin makes equal angles
+// with every world axis.
+const ISO_CAM_BASE = new THREE.Vector3(12, 12, 12);
+const ISO_CAM_LOOK = new THREE.Vector3(0, 0, 0);
+const ISO_ZOOM = 110;
+
+// Perspective — the original 3/4 view with a small loopable bob/sway so the
+// scene doesn't feel completely static.
+const PERSP_CAM_BASE = new THREE.Vector3(4, 4, 17);
+const PERSP_CAM_LOOK = new THREE.Vector3(0, -0.5, 0);
+const PERSP_FOV = 32;
+
+function cameraStateAt(
+  loopT: number,
+  mode: CameraMode,
+): { position: THREE.Vector3; lookAt: THREE.Vector3 } {
+  if (mode === "isometric") {
+    return { position: ISO_CAM_BASE.clone(), lookAt: ISO_CAM_LOOK };
+  }
   const bobY = Math.sin(loopT * Math.PI * 2) * 0.4;
   const swayX = Math.cos(loopT * Math.PI * 2) * 0.25;
   return {
-    position: new THREE.Vector3(CAM_BASE.x + swayX, CAM_BASE.y + bobY, CAM_BASE.z),
-    lookAt: CAM_LOOK,
+    position: new THREE.Vector3(
+      PERSP_CAM_BASE.x + swayX,
+      PERSP_CAM_BASE.y + bobY,
+      PERSP_CAM_BASE.z,
+    ),
+    lookAt: PERSP_CAM_LOOK,
   };
 }
 
-const CameraRig: React.FC<{ frame: number }> = ({ frame }) => {
+const CameraRig: React.FC<{ frame: number; mode: CameraMode }> = ({
+  frame,
+  mode,
+}) => {
   const { camera } = useThree();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
-  const { position, lookAt } = cameraStateAt(loopT);
+  const { position, lookAt } = cameraStateAt(loopT, mode);
   camera.position.copy(position);
   camera.lookAt(lookAt);
+  if (camera instanceof THREE.OrthographicCamera) {
+    camera.zoom = ISO_ZOOM;
+    camera.updateProjectionMatrix();
+  }
   camera.updateMatrixWorld();
   return null;
 };
@@ -1118,7 +1148,7 @@ function engineTailX(designIdx: number): number {
   return ROCKET_TAIL_X - spec.length;
 }
 
-const Scene: React.FC = () => {
+const Scene: React.FC<{ cameraMode: CameraMode }> = ({ cameraMode }) => {
   const frame = useCurrentFrame();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
 
@@ -1167,7 +1197,7 @@ const Scene: React.FC = () => {
 
   return (
     <>
-      <CameraRig frame={frame} />
+      <CameraRig frame={frame} mode={cameraMode} />
       <ambientLight intensity={0.6} />
       <directionalLight position={[10, 15, 10]} intensity={0.5} />
 
@@ -1239,9 +1269,30 @@ const Scene: React.FC = () => {
 // as the keynote scene's layer labels.
 // =============================================================================
 
-function makeProjector(width: number, height: number, loopT: number) {
-  const cam = new THREE.PerspectiveCamera(CAM_FOV, width / height, 0.1, 1000);
-  const { position, lookAt } = cameraStateAt(loopT);
+function makeProjector(
+  width: number,
+  height: number,
+  loopT: number,
+  mode: CameraMode,
+) {
+  let cam: THREE.OrthographicCamera | THREE.PerspectiveCamera;
+  if (mode === "isometric") {
+    // Match the orthographic frustum R3F sets up for ThreeCanvas — left/right
+    // span the canvas width, top/bottom the canvas height.
+    const ortho = new THREE.OrthographicCamera(
+      -width / 2,
+      width / 2,
+      height / 2,
+      -height / 2,
+      0.1,
+      1000,
+    );
+    ortho.zoom = ISO_ZOOM;
+    cam = ortho;
+  } else {
+    cam = new THREE.PerspectiveCamera(PERSP_FOV, width / height, 0.1, 1000);
+  }
+  const { position, lookAt } = cameraStateAt(loopT, mode);
   cam.position.copy(position);
   cam.lookAt(lookAt);
   cam.updateProjectionMatrix();
@@ -1255,11 +1306,11 @@ function makeProjector(width: number, height: number, loopT: number) {
   };
 }
 
-const PartCallouts: React.FC = () => {
+const PartCallouts: React.FC<{ cameraMode: CameraMode }> = ({ cameraMode }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
   const loopT = (frame % LOOP_FRAMES) / LOOP_FRAMES;
-  const project = makeProjector(width, height, loopT);
+  const project = makeProjector(width, height, loopT, cameraMode);
   const rocketBob = Math.sin(loopT * Math.PI * 4) * 0.08;
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
@@ -1307,22 +1358,51 @@ const PartCallouts: React.FC = () => {
 // Composition export
 // =============================================================================
 
-export const rocketSchema = z.object({});
+export const rocketSchema = z.object({
+  cameraMode: z
+    .enum(["isometric", "perspective"])
+    .default("isometric")
+    .describe(
+      "isometric: orthographic, locked, equal-angle iso view. perspective: original 3/4 perspective with bob/sway.",
+    ),
+});
 export type RocketSceneProps = z.infer<typeof rocketSchema>;
 
-export const RocketScene: React.FC<RocketSceneProps> = () => {
+export const RocketScene: React.FC<RocketSceneProps> = ({ cameraMode }) => {
   const { width, height } = useVideoConfig();
+  const isIso = cameraMode === "isometric";
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
+      {/* Re-key on cameraMode so R3F cleanly swaps the camera type — switching
+          a Canvas's `orthographic` prop at runtime isn't supported. */}
       <ThreeCanvas
+        key={cameraMode}
         width={width}
         height={height}
-        camera={{ position: [4, 4, 17], fov: CAM_FOV }}
-        orthographic={false}
+        camera={
+          isIso
+            ? {
+                position: [ISO_CAM_BASE.x, ISO_CAM_BASE.y, ISO_CAM_BASE.z],
+                zoom: ISO_ZOOM,
+                near: 0.1,
+                far: 1000,
+              }
+            : {
+                position: [
+                  PERSP_CAM_BASE.x,
+                  PERSP_CAM_BASE.y,
+                  PERSP_CAM_BASE.z,
+                ],
+                fov: PERSP_FOV,
+                near: 0.1,
+                far: 1000,
+              }
+        }
+        orthographic={isIso}
       >
-        <Scene />
+        <Scene cameraMode={cameraMode} />
       </ThreeCanvas>
-      <PartCallouts />
+      <PartCallouts cameraMode={cameraMode} />
     </AbsoluteFill>
   );
 };

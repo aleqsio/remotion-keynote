@@ -44,7 +44,7 @@ export const RemotionRoot: React.FC = () => {
         width={1920}
         height={1080}
         schema={rocketSchema}
-        defaultProps={{}}
+        defaultProps={{ cameraMode: "isometric" as const }}
       />
     </>
   );
