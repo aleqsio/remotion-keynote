@@ -190,21 +190,94 @@ const Package: React.FC<{ lidAngle: number; opacity: number }> = ({
 const CARD_W = 0.7;
 const CARD_H = 0.9;
 
+// Each card is drawn like a technical-drawing sheet: double-line border, a
+// 3-cell title block strip along the bottom, a small orthographic + isometric
+// schematic in the upper drawing area, a dimension line with end ticks, and
+// ruler ticks running along the right edge.
 function cardEdges(): THREE.Vector3[] {
   const pts: THREE.Vector3[] = [];
-  pts.push(...rectPoints(CARD_W, CARD_H));
-  const innerW = CARD_W * 0.62;
-  for (const y of [0.28, 0.0, -0.28]) {
+  const w = CARD_W;
+  const h = CARD_H;
+  const hw = w / 2;
+  const hh = h / 2;
+  const margin = 0.06;
+
+  // Double-line border — outer trim line + inner drawing-area boundary.
+  pts.push(...rectPoints(w, h));
+  pts.push(...rectPoints(w - margin * 2, h - margin * 2));
+
+  // Title block: a strip across the bottom of the drawing area, split by two
+  // vertical dividers into three cells (typical "name / rev / date" layout).
+  const tbH = 0.16;
+  const innerLeft = -hw + margin;
+  const innerRight = hw - margin;
+  const innerBottom = -hh + margin;
+  const tbTop = innerBottom + tbH;
+  pts.push(
+    new THREE.Vector3(innerLeft, tbTop, 0),
+    new THREE.Vector3(innerRight, tbTop, 0),
+  );
+  const innerW = w - margin * 2;
+  for (let i = 1; i < 3; i++) {
+    const x = innerLeft + (innerW * i) / 3;
     pts.push(
-      new THREE.Vector3(-innerW / 2, y, 0),
-      new THREE.Vector3(innerW / 2, y, 0),
+      new THREE.Vector3(x, tbTop, 0),
+      new THREE.Vector3(x, innerBottom, 0),
     );
   }
-  const cw = 0.2;
+
+  // Schematic in the upper drawing area — a small front-face rectangle plus
+  // iso extrusion lines giving it a 3D feel, like a CAD part view.
+  const cx = -0.05;
+  const cy = 0.14;
+  const s = 0.18;
+  pts.push(...rectPoints(s, s, cx, cy));
+  const ox = 0.09;
+  const oy = 0.07;
+  // Iso depth lines from each visible front corner
   pts.push(
-    new THREE.Vector3(CARD_W / 2 - cw, CARD_H / 2, 0),
-    new THREE.Vector3(CARD_W / 2, CARD_H / 2 - cw, 0),
+    new THREE.Vector3(cx - s / 2, cy + s / 2, 0),
+    new THREE.Vector3(cx - s / 2 + ox, cy + s / 2 + oy, 0),
+    new THREE.Vector3(cx + s / 2, cy + s / 2, 0),
+    new THREE.Vector3(cx + s / 2 + ox, cy + s / 2 + oy, 0),
+    new THREE.Vector3(cx + s / 2, cy - s / 2, 0),
+    new THREE.Vector3(cx + s / 2 + ox, cy - s / 2 + oy, 0),
   );
+  // Back-face edges connecting the iso extrusions
+  pts.push(
+    new THREE.Vector3(cx - s / 2 + ox, cy + s / 2 + oy, 0),
+    new THREE.Vector3(cx + s / 2 + ox, cy + s / 2 + oy, 0),
+    new THREE.Vector3(cx + s / 2 + ox, cy + s / 2 + oy, 0),
+    new THREE.Vector3(cx + s / 2 + ox, cy - s / 2 + oy, 0),
+  );
+
+  // Dimension line with end ticks, sitting just below the schematic — the
+  // classic engineering-drawing measurement annotation.
+  const dimY = cy - s / 2 - 0.08;
+  const dimL = cx - s / 2;
+  const dimR = cx + s / 2 + ox;
+  pts.push(
+    new THREE.Vector3(dimL, dimY, 0),
+    new THREE.Vector3(dimR, dimY, 0),
+    new THREE.Vector3(dimL, dimY - 0.035, 0),
+    new THREE.Vector3(dimL, dimY + 0.035, 0),
+    new THREE.Vector3(dimR, dimY - 0.035, 0),
+    new THREE.Vector3(dimR, dimY + 0.035, 0),
+  );
+
+  // Ruler ticks along the right edge of the drawing area, spaced through the
+  // height above the title block. Every third tick is longer to read as a
+  // major graduation.
+  const drawTop = hh - margin;
+  for (let i = 1; i <= 6; i++) {
+    const y = tbTop + (i / 7) * (drawTop - tbTop);
+    const len = i % 3 === 0 ? 0.06 : 0.03;
+    pts.push(
+      new THREE.Vector3(innerRight - len, y, 0),
+      new THREE.Vector3(innerRight, y, 0),
+    );
+  }
+
   return pts;
 }
 
@@ -388,9 +461,11 @@ const FILES = [
 // a slight forward-Z offset so the cards catch the 3/4 camera angle and read
 // as a column rather than a single overlapped silhouette. From this column the
 // cards slide right and downward into the open package.
+// Step is strictly larger than CARD_H so the cards in the column never
+// overlap each other — the stack reads as a clean list of separate sheets.
 const STACK_X = -3.0;
-const STACK_TOP_Y = 1.2;
-const STACK_STEP = 0.55;
+const STACK_TOP_Y = 2.0;
+const STACK_STEP = 1.0;
 const STACK_Z = 0.55;
 
 function cardHomePosition(i: number): THREE.Vector3 {
