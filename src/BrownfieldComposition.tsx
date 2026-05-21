@@ -422,23 +422,32 @@ function fileTargetInsideBox(i: number): THREE.Vector3 {
   );
 }
 
-// Quadratic bezier from start → end via a control point lifted to peakY.
-// peakY sits well above the box top so the apex of the arc clears the open
-// lid before the card descends through the opening.
+// Quadratic bezier from start → end. The control point sits DIRECTLY ABOVE
+// the target (cx = end.x, cz = end.z), at height ctrlY. That shape sweeps the
+// card up and across early, then drops it straight down onto the target — so
+// the descent past the box rim happens within the box's XZ footprint and the
+// card enters cleanly through the open top instead of clipping a side wall.
 function arcPosition(
   start: THREE.Vector3,
   end: THREE.Vector3,
-  peakY: number,
+  ctrlY: number,
   t: number,
 ): THREE.Vector3 {
   const u = 1 - t;
-  const cx = (start.x + end.x) / 2;
-  const cz = (start.z + end.z) / 2;
   return new THREE.Vector3(
-    u * u * start.x + 2 * u * t * cx + t * t * end.x,
-    u * u * start.y + 2 * u * t * peakY + t * t * end.y,
-    u * u * start.z + 2 * u * t * cz + t * t * end.z,
+    u * u * start.x + 2 * u * t * end.x + t * t * end.x,
+    u * u * start.y + 2 * u * t * ctrlY + t * t * end.y,
+    u * u * start.z + 2 * u * t * end.z + t * t * end.z,
   );
+}
+
+// Desired apex height for every card's arc. The actual bezier peak Y at
+// t=0.5 is 0.25·home.y + 0.5·ctrlY + 0.25·target.y, so we solve for ctrlY
+// to give every card the same world-Y peak — about 1.2 above the box rim,
+// which is comfortably clear of the open lid for all five files.
+const ARC_PEAK_Y = HPKG + 1.2;
+function ctrlYFor(home: THREE.Vector3, target: THREE.Vector3): number {
+  return 2 * ARC_PEAK_Y - 0.5 * home.y - 0.5 * target.y;
 }
 
 
@@ -525,8 +534,7 @@ const Scene: React.FC = () => {
           extrapolateRight: "clamp",
           easing: easeInOut,
         });
-        const peakY = Math.max(home.y, target.y) + 1.8;
-        const pos = arcPosition(home, target, peakY, tCard);
+        const pos = arcPosition(home, target, ctrlYFor(home, target), tCard);
         // Slight tumble through the arc plus a shrink as the card enters the
         // box, so it reads as "dropping inside" rather than just translating.
         const tilt = tCard * Math.PI * 0.55;
