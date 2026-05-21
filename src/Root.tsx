@@ -7,6 +7,11 @@ import {
   rocketSchema,
   ROCKET_LOOP_FRAMES,
 } from "./RocketComposition";
+import {
+  BrownfieldScene,
+  brownfieldSchema,
+  BROWNFIELD_LOOP_FRAMES,
+} from "./BrownfieldComposition";
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -45,6 +50,16 @@ export const RemotionRoot: React.FC = () => {
         height={1080}
         schema={rocketSchema}
         defaultProps={{ cameraMode: "isometric" as const }}
+      />
+      <Composition
+        id="Brownfield"
+        component={BrownfieldScene}
+        durationInFrames={BROWNFIELD_LOOP_FRAMES}
+        fps={60}
+        width={1920}
+        height={1080}
+        schema={brownfieldSchema}
+        defaultProps={{}}
       />
     </>
   );
