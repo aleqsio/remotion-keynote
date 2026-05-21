@@ -11,7 +11,7 @@ import {
 import * as THREE from "three";
 import { z } from "zod";
 import { roundedRectPoints, rectPoints } from "./wireframe";
-import { UI, renderLayerBboxes } from "./uiRenderer";
+import { UI } from "./uiRenderer";
 
 const easeInOut = Easing.bezier(0.4, 0, 0.2, 1);
 const easeOut = Easing.bezier(0.16, 1, 0.3, 1);
@@ -373,28 +373,8 @@ const PhoneBody: React.FC<{ opacity: number }> = ({ opacity }) => {
   );
 };
 
-// Screen content rendered from uiData.json — the same line-art tree
-// PhoneScreenUI in Composition.tsx draws, scaled to fill the screen area
-// (UI.screen.w × UI.screen.h at BASE_SCALE). The root view (UI.path[0])
-// gives the full app layout.
-const PhoneScreenUI: React.FC<{ opacity: number }> = ({ opacity }) => {
-  const points = useMemo(() => {
-    const screenW = UI.screen.w * BASE_SCALE;
-    const screenH = UI.screen.h * BASE_SCALE;
-    return renderLayerBboxes(UI.path[0].nodeId, screenW, screenH);
-  }, []);
-  return (
-    <group position={[0, 0, PHONE_D / 2 + PHONE_BEVEL + 0.012]}>
-      <Wireframe points={points} opacity={opacity} />
-    </group>
-  );
-};
-
 const Phone: React.FC<{ opacity: number }> = ({ opacity }) => (
-  <>
-    <PhoneBody opacity={opacity} />
-    <PhoneScreenUI opacity={opacity} />
-  </>
+  <PhoneBody opacity={opacity} />
 );
 
 // =============================================================================
